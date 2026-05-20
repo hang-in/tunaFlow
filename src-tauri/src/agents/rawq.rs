@@ -329,21 +329,27 @@ pub struct IndexInfo {
 /// 대기 회귀의 root cause 였음. (`docs/`/PR 본문 참조)
 fn run_index_status(project_path: &str) -> Result<Option<serde_json::Value>, RawqError> {
     let bin = resolve_rawq_bin()?;
+    // T1 (Gemini high): `search_with_options` 와 동일 패턴 — stdout/stderr 모두
+    // piped + drain thread. 기존 코드는 stderr 를 `Stdio::null()` 로 처리하고
+    // stdout 만 drain 했지만, Windows daemon 이 stderr handle 까지 inherit 하면
+    // null 사이드라도 OS 가 child 의 stderr write-end 가 모두 close 됐다고 보지
+    // 않아 같은 hang vector 가 남는다. search 경로와 정확히 일치시켜 drain 안전망
+    // 적용 — helper (`spawn_drain_thread`) 는 같은 file 내 private fn 그대로 사용.
     let mut child = Command::new(&bin).no_console()
         .args(["index", "status", project_path, "--json"])
         .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
         .spawn()
         .map_err(|e| RawqError::ExecFailed(e.to_string()))?;
 
-    // search_with_options 와 같은 drain thread 패턴. `wait_with_output` 은
-    // daemon 이 stdio handle 을 inherit 한 채 살아있으면 EOF 미도착으로 무한
-    // block 가능 (search 경로에서 실측 53s hang). 메인 chat ContextPack 에서
-    // 매 요청마다 호출되므로 같은 안전망 필요.
     let stdout_pipe = child.stdout.take()
         .ok_or_else(|| RawqError::ExecFailed("stdout pipe missing".into()))?;
+    let stderr_pipe = child.stderr.take()
+        .ok_or_else(|| RawqError::ExecFailed("stderr pipe missing".into()))?;
     let stdout_buf = Arc::new(std::sync::Mutex::new(Vec::<u8>::new()));
+    let stderr_buf = Arc::new(std::sync::Mutex::new(Vec::<u8>::new()));
     spawn_drain_thread(stdout_pipe, stdout_buf.clone());
+    spawn_drain_thread(stderr_pipe, stderr_buf.clone());
 
     let t0 = std::time::Instant::now();
     let timeout = std::time::Duration::from_secs(5);
@@ -365,9 +371,9 @@ fn run_index_status(project_path: &str) -> Result<Option<serde_json::Value>, Raw
         }
     };
 
-    // child 종료 후 drain thread 가 잔여 stdout 을 흡수할 시간 — stderr 는
-    // null 로 redirect 했으므로 stdout 만 추적.
-    wait_for_stable_buffer(&[&stdout_buf]);
+    // child 종료 후 drain thread 가 잔여 데이터를 흡수할 시간. T2 에 따라
+    // stdout/stderr 각각의 안정화를 함께 검증한다.
+    wait_for_stable_buffer(&[&stdout_buf, &stderr_buf]);
 
     if !exit_status.success() {
         return Ok(None);
