@@ -7,7 +7,7 @@ import { useChatStore } from "@/stores/chatStore";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
-interface AgentDetection {
+export interface AgentDetection {
   engine: string;                  // claude / codex / gemini / ollama / lmstudio
   kind: "cli" | "http";
   installed: boolean;
