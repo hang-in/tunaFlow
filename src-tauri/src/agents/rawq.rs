@@ -773,30 +773,38 @@ fn spawn_drain_thread<R: std::io::Read + Send + 'static>(
     });
 }
 
-/// child 종료 후 drain thread 가 잔여 데이터를 흡수할 시간을 준다. 모든 추적
-/// 대상 buffer 의 합계 길이가 100ms 동안 변화 없으면 안정으로 판단해 early exit.
-/// 최대 1000ms 까지 대기 — macOS 보수적 마진 + drain thread 가 마지막 chunk
-/// 처리 못 끝낸 edge case 커버. EOF 못 받는 Windows daemon hang 케이스에서도
-/// rawq 가 이미 write 한 결과는 OS pipe buffer 에 들어와 있어 ms 단위에 안정화.
+/// child 종료 후 drain thread 가 잔여 데이터를 흡수할 시간을 준다. 추적 대상
+/// 버퍼들이 **각각** 100ms (5 tick × 20ms) 동안 변화 없을 때만 안정으로 판단해
+/// early exit. 최대 1000ms 까지 대기 — macOS 보수적 마진 + drain thread 가
+/// 마지막 chunk 처리 못 끝낸 edge case 커버. EOF 못 받는 Windows daemon hang
+/// 케이스에서도 rawq 가 이미 write 한 결과는 OS pipe buffer 에 들어와 있어
+/// ms 단위에 안정화.
+///
+/// T2 (Gemini medium): 기존엔 모든 버퍼 길이의 **합계** 변화만 추적했는데,
+/// fail case 에서 stdout 은 빈 채 즉시 안정화 판정되고 stderr 가 아직 채워지는
+/// 중에도 sum 변화가 모호하게 잡혀 일찍 break 할 위험이 있었음. 각 버퍼를
+/// 독립적으로 추적해 둘 다 stable 일 때만 종료 — 에러 메시지 절단 회귀 차단.
 fn wait_for_stable_buffer(buffers: &[&Arc<std::sync::Mutex<Vec<u8>>>]) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_millis(1000);
-    let total_len = || -> usize {
-        buffers.iter().map(|b| b.lock().map(|g| g.len()).unwrap_or(0)).sum()
+    let snapshot = || -> Vec<usize> {
+        buffers.iter().map(|b| b.lock().map(|g| g.len()).unwrap_or(0)).collect()
     };
-    let mut prev = total_len();
-    let mut stable = 0u32;
+    let mut prev = snapshot();
+    let mut stable_ticks: Vec<u32> = vec![0u32; buffers.len()];
     while std::time::Instant::now() < deadline {
         std::thread::sleep(std::time::Duration::from_millis(20));
-        let cur = total_len();
-        if cur == prev {
-            stable += 1;
-            if stable >= 5 {
-                break;
+        let cur = snapshot();
+        for i in 0..cur.len() {
+            if cur[i] == prev[i] {
+                stable_ticks[i] = stable_ticks[i].saturating_add(1);
+            } else {
+                stable_ticks[i] = 0;
             }
-        } else {
-            stable = 0;
-            prev = cur;
         }
+        if stable_ticks.iter().all(|t| *t >= 5) {
+            break;
+        }
+        prev = cur;
     }
 }
 
