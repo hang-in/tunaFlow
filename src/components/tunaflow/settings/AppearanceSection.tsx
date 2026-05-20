@@ -37,6 +37,19 @@ export function AppearanceSection() {
     setLocal(settings);
   }, [settings]);
 
+  // T3 (Gemini medium): unmount 시 잔존 debounce timer 가 setState 를
+  // 트리거하지 않도록 cleanup. SettingsPanel 을 닫는 순간 컴포넌트가 unmount
+  // 되어도 200ms 이내 마지막 keystroke 가 남아 있으면 store update 가 dead
+  // component 위에서 실행되며 React warning 을 유발.
+  useEffect(() => {
+    return () => {
+      if (debounceRef.current !== null) {
+        window.clearTimeout(debounceRef.current);
+        debounceRef.current = null;
+      }
+    };
+  }, []);
+
   const scheduleUpdate = (patch: Partial<FontSettings>) => {
     setLocal((prev) => ({ ...prev, ...patch }));
     if (debounceRef.current !== null) window.clearTimeout(debounceRef.current);
