@@ -20,11 +20,13 @@ vi.mock("react-i18next", () => ({
 }));
 
 // appStore: in-memory persistence stub. setSetting 캡처해 영속 호출 검증.
-const mockSetSetting = vi.fn(() => Promise.resolve());
-const mockGetSetting = vi.fn((_key: string, fallback: unknown) => Promise.resolve(fallback));
+const mockSetSetting = vi.fn<(...a: unknown[]) => Promise<void>>(() => Promise.resolve());
+const mockGetSetting = vi.fn<(...a: unknown[]) => Promise<unknown>>((_key, fallback) =>
+  Promise.resolve(fallback),
+);
 vi.mock("@/lib/appStore", () => ({
-  getSetting: (...a: unknown[]) => mockGetSetting(...(a as [string, unknown])),
-  setSetting: (...a: unknown[]) => mockSetSetting(...(a as [string, unknown])),
+  getSetting: (key: string, fallback: unknown) => mockGetSetting(key, fallback),
+  setSetting: (key: string, value: unknown) => mockSetSetting(key, value),
 }));
 
 import {
