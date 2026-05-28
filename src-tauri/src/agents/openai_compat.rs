@@ -93,10 +93,26 @@ pub fn vllm_base_url() -> String {
         .unwrap_or_else(|_| "http://localhost:8000".into())
 }
 
+/// Normalize a vLLM endpoint so `/v1` is appended exactly once.
+///
+/// vLLM 공식 docs 안내 패턴 (`VLLM_ENDPOINT=http://host:8000/v1`) 과 base 형식
+/// (`http://host:8000`) 양쪽 모두를 안전하게 다루기 위한 helper. trailing `/`
+/// 제거 → 이미 `/v1` 로 끝나면 그대로, 아니면 `/v1` append. `agent_detect.rs`
+/// 의 `probe_vllm` 과 동일 정책 (gemini review PR #297 T1).
+pub fn normalize_vllm_base(endpoint: &str) -> String {
+    let trimmed = endpoint.trim_end_matches('/');
+    if trimmed.ends_with("/v1") {
+        trimmed.to_string()
+    } else {
+        format!("{}/v1", trimmed)
+    }
+}
+
 /// Discover vLLM models via OpenAI-compatible `/v1/models` endpoint.
 pub fn discover_vllm() -> Option<Vec<String>> {
     let endpoint = vllm_base_url();
-    let url = format!("{}/v1/models", endpoint.trim_end_matches('/'));
+    let base = normalize_vllm_base(&endpoint);
+    let url = format!("{}/models", base);
 
     let client = reqwest::blocking::Client::builder()
         .timeout(std::time::Duration::from_secs(3))
