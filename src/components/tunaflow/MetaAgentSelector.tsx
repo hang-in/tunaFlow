@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { CheckCircle2, Loader2, AlertTriangle, ChevronDown, ExternalLink } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -65,7 +65,6 @@ export function MetaAgentSelector({ onProceed, onSkip, projectName }: Props) {
   const [modelByEngine, setModelByEngine] = useState<Record<string, string>>({});
 
   const [skipConfirm, setSkipConfirm] = useState(false);
-  const debounceRef = useRef<number | null>(null);
 
   // Dynamic model discovery — shared with Settings AgentsSection.
   // `engineModels` is populated by `list_engine_models` (Rust) and refreshed
@@ -132,16 +131,12 @@ export function MetaAgentSelector({ onProceed, onSkip, projectName }: Props) {
     });
   }, [detections, engineModels]);
 
+  // 외부 사용자 보고 (e.g. LM Studio endpoint 에 `192.168.1.1` 입력 중 `.` 칠
+  // 때마다 자동 detect 가 발동) — onChange 는 local state 만 갱신하고, 실제
+  // detect 는 Enter 키 또는 옆 새로고침 버튼 같은 명시 액션으로만 트리거한다.
   const onEndpointChange = (engine: "ollama" | "lmstudio", value: string) => {
     if (engine === "ollama") setOllamaEndpoint(value);
     else setLmstudioEndpoint(value);
-
-    if (debounceRef.current) window.clearTimeout(debounceRef.current);
-    debounceRef.current = window.setTimeout(() => {
-      const o = engine === "ollama" ? value : ollamaEndpoint;
-      const l = engine === "lmstudio" ? value : lmstudioEndpoint;
-      runDetect(o, l);
-    }, 600);
   };
 
   const canProceed = useMemo(() => {
