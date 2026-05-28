@@ -82,6 +82,8 @@ export async function approveAndStartImplementation(
     ``,
     `**Plan**: "${plan.title}"`,
     ``,
+    `**전체 계획서**: \`docs/plans/${slug}.md\``,
+    ``,
     `**작업 지시서**:`,
     ...taskItems,
     ``,
