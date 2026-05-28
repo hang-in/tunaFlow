@@ -120,7 +120,9 @@ pub fn discover_vllm() -> Option<Vec<String>> {
         .ok()?;
 
     let mut req = client.get(&url);
-    if let Ok(token) = std::env::var("VLLM_API_KEY") {
+    // VLLM_API_KEY 가 비어있으면 헤더를 붙이지 않는다. 빈 토큰의 `Authorization:
+    // Bearer ` 는 일부 vLLM 환경에서 401 을 반환한다 (PR #297 T2).
+    if let Some(token) = std::env::var("VLLM_API_KEY").ok().filter(|t| !t.is_empty()) {
         req = req.header("Authorization", format!("Bearer {}", token));
     }
     let resp = req.send().ok()?;
@@ -194,10 +196,12 @@ where
         .map_err(|e| AppError::Agent(format!("HTTP client build failed: {}", e)))?;
 
     let mut req = client.post(&url).json(&body);
-    // Apply API key based on engine
+    // Apply API key based on engine. 빈 문자열 토큰은 헤더에서 제외 — 일부 vLLM
+    // / LM Studio 환경에서 `Authorization: Bearer ` (token 없음) 가 401 을
+    // 반환한다 (PR #297 T3).
     let api_key = match engine_name {
-        "LM Studio" => std::env::var("LMSTUDIO_API_KEY").ok(),
-        "vLLM" => std::env::var("VLLM_API_KEY").ok(),
+        "LM Studio" => std::env::var("LMSTUDIO_API_KEY").ok().filter(|t| !t.is_empty()),
+        "vLLM" => std::env::var("VLLM_API_KEY").ok().filter(|t| !t.is_empty()),
         _ => None,
     };
     if let Some(token) = api_key {
@@ -279,9 +283,10 @@ where
         .map_err(|e| AppError::Agent(format!("HTTP client build failed: {}", e)))?;
 
     let mut req = client.post(&url).json(&body);
+    // 빈 토큰 필터 — stream_run_with_base 와 동일 정책 (PR #297 T4).
     let api_key = match engine_name {
-        "LM Studio" => std::env::var("LMSTUDIO_API_KEY").ok(),
-        "vLLM" => std::env::var("VLLM_API_KEY").ok(),
+        "LM Studio" => std::env::var("LMSTUDIO_API_KEY").ok().filter(|t| !t.is_empty()),
+        "vLLM" => std::env::var("VLLM_API_KEY").ok().filter(|t| !t.is_empty()),
         _ => None,
     };
     if let Some(token) = api_key {
