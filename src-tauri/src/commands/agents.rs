@@ -498,9 +498,13 @@ pub async fn start_openai_compat_stream(
 ) -> Result<StartRunResult, AppError> {
     let db = state.inner().clone();
     let db_post = state.inner().clone();
-    let is_lmstudio = input.engine.as_deref() == Some("lmstudio");
-    let engine_label = if is_lmstudio { "lmstudio" } else { "ollama" };
-    eprintln!("[openai-compat] engine={:?} model={:?} is_lmstudio={}", input.engine, input.model, is_lmstudio);
+    let engine_key = input.engine.as_deref().unwrap_or("ollama");
+    let engine_label = match engine_key {
+        "lmstudio" => "lmstudio",
+        "vllm" => "vllm",
+        _ => "ollama",
+    };
+    eprintln!("[openai-compat] engine={:?} model={:?} engine_label={}", input.engine, input.model, engine_label);
     let id_frag = identity_fragment(&input, engine_label);
     let write_arc = db_write_arc(&state);
     let cid = input.conversation_id.clone();
@@ -529,10 +533,10 @@ pub async fn start_openai_compat_stream(
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
         .unwrap_or_else(|| {
-            if is_lmstudio {
-                openai_compat::lmstudio_base_url()
-            } else {
-                std::env::var("OLLAMA_HOST").unwrap_or_else(|_| "http://localhost:11434".into())
+            match engine_label {
+                "lmstudio" => openai_compat::lmstudio_base_url(),
+                "vllm" => openai_compat::vllm_base_url(),
+                _ => std::env::var("OLLAMA_HOST").unwrap_or_else(|_| "http://localhost:11434".into()),
             }
         });
 
@@ -607,7 +611,7 @@ pub fn run_eval_agent(
         "codex" => codex::run(run_input),
         "gemini" => gemini::run(run_input),
         "opencode" => opencode::run(run_input),
-        "ollama" => openai_compat::run(run_input),
+        "ollama" | "vllm" => openai_compat::run(run_input),
         _ => claude::run(run_input),
     };
     let duration_ms = t0.elapsed().as_millis() as i64;

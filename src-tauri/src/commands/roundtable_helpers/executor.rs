@@ -52,6 +52,7 @@ pub async fn run_participant(
             "gemini" => (gemini::run(run_input), "gemini"),
             "opencode" => (opencode::run(run_input), "opencode"),
             "ollama" => (openai_compat::run(run_input), "ollama"),
+            "vllm" => (openai_compat::run(run_input), "vllm"),
             _ => (
                 Err(AppError::Agent(format!("unsupported engine: {}", engine_key_owned))),
                 "unknown",
@@ -168,7 +169,7 @@ pub(super) async fn stream_participant(
             .await
             .unwrap_or_else(|_| (Err(AppError::Agent("participant task panicked".into())), "unknown"))
         }
-        "ollama" => {
+        "ollama" | "vllm" => {
             let a = app.clone(); let mi = msg_id.clone(); let ci = conversation_id.clone();
             let on_chunk = {
                 let a = a.clone(); let mi = mi.clone(); let ci = ci.clone();
@@ -179,7 +180,8 @@ pub(super) async fn stream_participant(
                 }
             };
             let on_progress = |_: String| {};
-            (openai_compat::stream_run(run_input, on_progress, on_chunk).await, "ollama")
+            let label = if engine_key_owned == "vllm" { "vllm" } else { "ollama" };
+            (openai_compat::stream_run(run_input, on_progress, on_chunk).await, label)
         }
         "opencode" => {
             tokio::task::spawn_blocking(move || {
