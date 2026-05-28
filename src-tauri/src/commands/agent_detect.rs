@@ -272,7 +272,17 @@ async fn probe_vllm(endpoint: &str) -> AgentDetection {
     };
 
     eprintln!("[agent-detect] probe vllm: GET {}", url);
-    match client.get(&url).send().await {
+    // vLLM 인스턴스가 API key 인증으로 보호된 경우 (`--api-key` 옵션) Authorization
+    // 헤더가 없으면 401 로 거부되어 detect 가 실패한다. VLLM_API_KEY env 가 있으면
+    // Bearer 토큰을 붙여서 보낸다 (없으면 평문 그대로 — 로컬 비보호 인스턴스 호환).
+    // openai_compat::discover_vllm 의 동일 패턴.
+    let mut req = client.get(&url);
+    if let Ok(token) = std::env::var("VLLM_API_KEY") {
+        if !token.is_empty() {
+            req = req.header("Authorization", format!("Bearer {}", token));
+        }
+    }
+    match req.send().await {
         Ok(resp) if resp.status().is_success() => {
             match resp.json::<OpenAiModelsResponse>().await {
                 Ok(body) => {
