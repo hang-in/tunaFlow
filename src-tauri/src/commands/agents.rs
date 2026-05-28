@@ -611,7 +611,25 @@ pub fn run_eval_agent(
         "codex" => codex::run(run_input),
         "gemini" => gemini::run(run_input),
         "opencode" => opencode::run(run_input),
-        "ollama" | "vllm" => openai_compat::run(run_input),
+        "ollama" => openai_compat::run(run_input),
+        // vllm: openai_compat::run() defaults to ollama_base_url() — eval
+        // requests would silently hit localhost:11434. Route through
+        // stream_run_with_base() with vllm_base_url() so the eval reaches the
+        // actual vLLM server. Mirrors openai_compat::run() — uses the current
+        // tokio runtime handle (Tauri commands run inside one).
+        "vllm" => {
+            let handle = tokio::runtime::Handle::try_current().map_err(|_| {
+                AppError::Agent("No tokio runtime available for vllm eval".into())
+            })?;
+            handle.block_on(async {
+                openai_compat::stream_run_with_base(
+                    run_input,
+                    openai_compat::vllm_base_url(),
+                    |_: String| {},
+                    |_: String| {},
+                ).await
+            })
+        }
         _ => claude::run(run_input),
     };
     let duration_ms = t0.elapsed().as_millis() as i64;
