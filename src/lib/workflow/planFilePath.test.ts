@@ -71,7 +71,7 @@ function makeSubtasks(count: number): PlanSubtask[] {
     planId: "p-1",
     idx: i, // DB stores 0-based (INV-SPC-3)
     title: `subtask ${i + 1}`,
-    status: "pending" as const,
+    status: "todo" as const,
     createdAt: 0,
     updatedAt: 0,
   }));
