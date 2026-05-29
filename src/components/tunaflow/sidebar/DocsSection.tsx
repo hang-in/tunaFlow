@@ -11,17 +11,21 @@ import { getSetting } from "@/lib/appStore";
 import { listPlansByProject } from "@/lib/api/plans";
 import type { Plan, PlanStatus } from "@/types";
 import {
+  type DocEntry,
+  type StatusFilter,
+  type DateFilter,
+  STATUS_OPTIONS,
+  DATE_OPTIONS,
+  buildSlugToPlan,
+  planForEntry,
+  filterDocEntry,
+  isFilterActive,
+} from "./planDocsFilter";
+import {
   DOCS_PANEL_SCOPE_KEY,
   DOCS_PANEL_SCOPE_DEFAULT,
   type DocsPanelScope,
 } from "../settings/DocsScopeSection";
-
-interface DocEntry {
-  name: string;
-  path: string;
-  isDir: boolean;
-  children?: DocEntry[];
-}
 
 interface DocsScanResult {
   entries: DocEntry[];
@@ -40,54 +44,7 @@ const EMPTY_RESULT: DocsScanResult = { entries: [], fileCount: 0, truncated: fal
 // docs/plans 항목의 status/날짜 배지·필터 source = DB `plans` 테이블
 // (`list_plans_by_project`). frontmatter 파싱 안 함 — 옛 plan 의
 // `> Status:` blockquote 형식 불일치를 회피하기 위함 (INV-DPO-1).
-
-/** status 필터 옵션 — DB PlanStatus enum 정합 (draft/active/done/abandoned). */
-type StatusFilter = "all" | PlanStatus;
-const STATUS_OPTIONS: StatusFilter[] = ["all", "draft", "active", "done", "abandoned"];
-
-/** 날짜 필터 옵션 — updated_at 기준 버킷. "month" = 이번 달. */
-type DateFilter = "all" | "7d" | "30d" | "month";
-const DATE_OPTIONS: DateFilter[] = ["all", "7d", "30d", "month"];
-
-const DAY_MS = 24 * 60 * 60 * 1000;
-
-/** docs/plans 의 본문 plan 파일만 배지 대상. 동반 파일 (-task-NN / -review-rN /
- *  -result) 은 평면 표시 (배지 없음) — Phase 1 결정 (handoff DO #2). */
-function isCompanionPlanFile(slug: string): boolean {
-  return (
-    /-task-\d+$/.test(slug) ||
-    /-review-r\d+$/.test(slug) ||
-    /-result$/.test(slug)
-  );
-}
-
-/** 파일 entry → 매칭되는 DB plan (없으면 null).
- *  docs/plans/{slug}.md 의 파일명 slug → slugToPlan lookup.
- *  동반 파일·DB 미등록 doc 은 null (graceful, INV-DPO-1). */
-function planForEntry(entry: DocEntry, slugToPlan: Map<string, Plan>): Plan | null {
-  if (entry.isDir) return null;
-  if (!entry.name.endsWith(".md")) return null;
-  // docs/plans/ 하위 파일만 대상 — 경로에 /plans/ 포함 여부로 판정.
-  if (!entry.path.includes("/docs/plans/") && !entry.path.includes("\\docs\\plans\\")) {
-    return null;
-  }
-  const slug = entry.name.slice(0, -3); // strip ".md"
-  if (isCompanionPlanFile(slug)) return null;
-  return slugToPlan.get(slug) ?? null;
-}
-
-/** updated_at(ms) 가 선택 날짜 버킷에 드는가. */
-function matchesDateFilter(updatedAtMs: number, filter: DateFilter, now: number): boolean {
-  if (filter === "all") return true;
-  if (filter === "7d") return now - updatedAtMs <= 7 * DAY_MS;
-  if (filter === "30d") return now - updatedAtMs <= 30 * DAY_MS;
-  if (filter === "month") {
-    const a = new Date(updatedAtMs);
-    const b = new Date(now);
-    return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth();
-  }
-  return true;
-}
+// 순수 join/필터 로직은 planDocsFilter.ts (단위 테스트 대상).
 
 const STATUS_BADGE_CLASS: Record<PlanStatus, string> = {
   draft: "bg-sidebar-accent/40 text-sidebar-foreground/50",
@@ -213,13 +170,7 @@ export function DocsSection({ projectPath, projectKey }: DocsSectionProps) {
   }, [projectKey]);
 
   /** slug → Plan. DB slug 가 곧 docs/plans/{slug}.md 파일명 (generate_plan_document). */
-  const slugToPlan = useMemo(() => {
-    const m = new Map<string, Plan>();
-    for (const p of plans) {
-      if (p.slug) m.set(p.slug, p);
-    }
-    return m;
-  }, [plans]);
+  const slugToPlan = useMemo(() => buildSlugToPlan(plans), [plans]);
 
   const toggle = useCallback((path: string) => {
     setExpanded((prev) => {
@@ -252,33 +203,16 @@ export function DocsSection({ projectPath, projectKey }: DocsSectionProps) {
 
   /** 필터 적용 — DB plan 메타가 있는 항목만 status/날짜로 거른다.
    *  DB 미등록 doc·디렉터리·동반 파일은 항상 표시 (graceful, INV-DPO-1).
-   *  필터가 모두 "all" 이면 원본 그대로 (회귀 0). */
-  const filterActive = statusFilter !== "all" || dateFilter !== "all";
-  const now = Date.now();
-
-  const filterEntry = useCallback((entry: DocEntry): DocEntry | null => {
-    if (entry.isDir) {
-      const children = (entry.children ?? [])
-        .map(filterEntry)
-        .filter((c): c is DocEntry => c !== null);
-      // 디렉터리는 항상 유지 (네비게이션 구조 보존) — 자식만 거른다.
-      return { ...entry, children };
-    }
-    const plan = planForEntry(entry, slugToPlan);
-    // DB 미등록 doc (plan 없음) 은 필터 무관 항상 표시.
-    if (!plan) return entry;
-    if (statusFilter !== "all" && plan.status !== statusFilter) return null;
-    if (!matchesDateFilter(plan.updatedAt, dateFilter, now)) return null;
-    return entry;
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [slugToPlan, statusFilter, dateFilter, now]);
+   *  필터가 모두 "all" 이면 원본 그대로 (회귀 0). 순수 로직은 planDocsFilter.ts. */
+  const filterActive = isFilterActive(statusFilter, dateFilter);
 
   const visibleDocs = useMemo(() => {
     if (!filterActive) return docs;
+    const now = Date.now();
     return docs
-      .map(filterEntry)
+      .map((entry) => filterDocEntry(entry, slugToPlan, statusFilter, dateFilter, now))
       .filter((e): e is DocEntry => e !== null);
-  }, [docs, filterActive, filterEntry]);
+  }, [docs, filterActive, slugToPlan, statusFilter, dateFilter]);
 
   const renderEntry = (entry: DocEntry, depth: number) => {
     if (entry.isDir) {
