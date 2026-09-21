@@ -1,3 +1,5 @@
+
+
 <div align="center">
 
 # tunaFlow
@@ -30,7 +32,7 @@ https://github.com/user-attachments/assets/69cdc5b3-2456-4873-9599-3c2c3e0f6f13
 
 A desktop app for orchestrating subscription-tier CLI coding agents (Claude Code, Codex, Gemini) plus local engines (Ollama, LM Studio) inside one window. The same `ContextPack` is assembled for all five engines, so switching providers mid-conversation is a one-line toggle, not a prompt rewrite. The Architect drafts a plan; the Developer implements; a *different vendor's* model performs blind cross-review before any code lands.
 
-Status: Beta. macOS arm64 + Windows x64 builds shipping (v0.1.5-beta). 614 Rust tests · 401 frontend tests · SQLite v49.
+Status: Beta. macOS arm64 + Windows x64 builds shipping (v0.1.9-beta-4). 614 Rust tests · 401 frontend tests · SQLite v49.
 
 ## What's notable
 
