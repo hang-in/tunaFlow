@@ -30,7 +30,13 @@ where
     let api_key = std::env::var("GEMINI_API_KEY")
         .map_err(|_| AppError::Agent("GEMINI_API_KEY not set".into()))?;
 
-    let model = input.model.as_deref().unwrap_or("gemini-2.5-flash");
+    // Mirror the CLI path's special-case in agents/gemini.rs: treat "auto"
+    // and empty string as "engine default" rather than passing them through
+    // to the API. Without this guard the SDK builds `models/auto:streamGenerateContent`
+    // and Google returns 404 NOT_FOUND.
+    let model = input.model.as_deref()
+        .filter(|m| !m.is_empty() && *m != "auto")
+        .unwrap_or("gemini-2.5-flash");
     let url = format!(
         "{}/models/{}:streamGenerateContent?key={}&alt=sse",
         API_BASE, model, api_key
